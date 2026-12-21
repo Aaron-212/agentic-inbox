@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Aaron Ruan.
 
+import { getMailboxStub } from "./email-helpers";
 import type { Env } from "../types";
 
 export async function cleanupMailboxes(env: Env, now: number) {
@@ -13,7 +14,7 @@ export async function cleanupMailboxes(env: Env, now: number) {
       if (!object.key.endsWith(".json")) continue;
       const mailboxId = object.key.slice("mailboxes/".length, -".json".length);
       try {
-        const mailbox = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
+        const mailbox = getMailboxStub(mailboxId);
         let hasMore: boolean;
         do {
           ({ hasMore } = await mailbox.cleanupExpiredEmails(now));

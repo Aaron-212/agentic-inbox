@@ -7,6 +7,7 @@
  * Checks if the mailbox exists in R2, then instantiates the DO stub
  * and attaches it to the Hono context (`c.var.mailboxStub`).
  */
+import { getMailboxStub } from "./email-helpers";
 import { createMiddleware } from "hono/factory";
 import type { MailboxDO } from "../durableObject";
 import type { Env } from "../types";
@@ -31,9 +32,7 @@ export const requireMailbox = createMiddleware<MailboxContext>(async (c, next) =
   }
 
   // Instantiate DO stub
-  const ns = c.env.MAILBOX;
-  const id = ns.idFromName(mailboxId);
-  const stub = ns.get(id);
+  const stub = getMailboxStub(mailboxId);
 
   c.set("mailboxStub", stub);
 

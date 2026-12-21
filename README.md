@@ -83,16 +83,18 @@ cookie settings are configured in `project.inlang/paraglide.config.ts`.
 
 ### Configuration
 
-1. Set your domain in `wrangler.jsonc`
-2. Create an R2 bucket named `agentic-inbox`: `wrangler r2 bucket create agentic-inbox`
+Sign in with `mise exec -- pnpm exec cf auth login` before creating resources or deploying.
+
+1. Set `worker.env.DOMAINS` in `cloudflare.config.ts`
+2. Create an R2 bucket named `agentic-inbox`: `mise exec -- pnpm exec cf r2 buckets create --name agentic-inbox`
 
 ### Deploy
 
 Before your first deployment with delivery tracking, create the delivery queue and its dead-letter queue:
 
 ```bash
-mise exec -- pnpm exec wrangler queues create agentic-inbox-delivery
-mise exec -- pnpm exec wrangler queues create agentic-inbox-delivery-dlq
+mise exec -- pnpm exec cf queues create --queue-name agentic-inbox-delivery
+mise exec -- pnpm exec cf queues create --queue-name agentic-inbox-delivery-dlq
 ```
 
 Deploy to Cloudflare:
@@ -100,6 +102,8 @@ Deploy to Cloudflare:
 ```bash
 mise exec -- pnpm run deploy
 ```
+
+To deploy a preview for the current branch, run `mise exec -- pnpm run preview`.
 
 ### Track email delivery
 

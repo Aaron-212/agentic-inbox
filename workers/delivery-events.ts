@@ -1,3 +1,4 @@
+import { getMailboxStub } from "./lib/email-helpers";
 import { z } from "zod";
 import type { Env } from "./types";
 
@@ -40,7 +41,7 @@ export async function consumeDeliveryEvents(batch: MessageBatch<unknown>, env: E
       const mailboxId = event.payload.sender.toLowerCase();
       // Domain subscriptions can include mail sent by other applications. Never create a mailbox for them.
       if (await env.BUCKET.head(`mailboxes/${mailboxId}.json`)) {
-        const mailbox = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
+        const mailbox = getMailboxStub(mailboxId);
         await mailbox.recordDeliveryEvent(event);
       }
       message.ack();

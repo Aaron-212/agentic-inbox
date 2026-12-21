@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Aaron Ruan.
 
+import { exports } from "cloudflare:workers";
 import { setCookie } from "hono/cookie";
 import { cookieName, cookieMaxAge } from "../shared/paraglide/runtime.js";
 import { paraglideMiddleware } from "../shared/paraglide/server.js";
@@ -73,10 +74,10 @@ app.use("*", async (c, next) => {
 // Must be before API routes and React Router catch-all
 const mcpHandler = EmailMCP.serve("/mcp", { binding: "EMAIL_MCP" });
 app.all("/mcp", async (c) => {
-  return mcpHandler.fetch(c.req.raw, c.env, c.executionCtx as ExecutionContext);
+  return mcpHandler.fetch(c.req.raw, { ...c.env, EMAIL_MCP: exports.EmailMCP }, c.executionCtx as ExecutionContext);
 });
 app.all("/mcp/*", async (c) => {
-  return mcpHandler.fetch(c.req.raw, c.env, c.executionCtx as ExecutionContext);
+  return mcpHandler.fetch(c.req.raw, { ...c.env, EMAIL_MCP: exports.EmailMCP }, c.executionCtx as ExecutionContext);
 });
 
 // Mount the API routes
@@ -89,10 +90,14 @@ app.all("/agents/*", async (c) => {
       return c.json({ error: "AI assistant is disabled for this mailbox" }, 403);
     }
   };
-  const response = await routeAgentRequest(c.req.raw, c.env, {
-    onBeforeConnect: checkAIEnabled,
-    onBeforeRequest: checkAIEnabled,
-  });
+  const response = await routeAgentRequest(
+    c.req.raw,
+    { ...c.env, EMAIL_AGENT: exports.EmailAgent },
+    {
+      onBeforeConnect: checkAIEnabled,
+      onBeforeRequest: checkAIEnabled,
+    },
+  );
   if (response) return response;
   return c.text("Agent not found", 404);
 });

@@ -15,6 +15,7 @@ import {
   generateMessageId,
   buildThreadingHeaders,
   listMailboxes,
+  getMailboxStub,
 } from "./lib/email-helpers";
 import { SendEmailRequestSchema, type EmailFull } from "./lib/schemas";
 import { generateReplyDraft } from "./agent";
@@ -176,7 +177,7 @@ app.post("/api/v1/mailboxes", async (c) => {
   if (!result.success) return c.json({ error: result.error.issues[0].message }, 400);
   const finalSettings = result.data;
   await c.env.BUCKET.put(key, JSON.stringify(finalSettings));
-  const stub = c.env.MAILBOX.get(c.env.MAILBOX.idFromName(email));
+  const stub = getMailboxStub(email);
   await stub.getFolders();
   return c.json({ id: email, email, name, settings: finalSettings }, 201);
 });
@@ -513,7 +514,7 @@ async function receiveEmail(event: ForwardableEmailMessage, env: Env, ctx: Execu
     return;
   }
 
-  const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
+  const stub = getMailboxStub(mailboxId);
 
   const attachmentData: StoredAttachment[] = [];
   if (parsedEmail.attachments) {

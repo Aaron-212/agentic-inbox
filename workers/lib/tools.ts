@@ -54,7 +54,7 @@ export async function toolListEmails(
   mailboxId: string,
   params: { folder: string; limit: number; page: number },
 ) {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
   return stub.getEmails({
     folder: params.folder,
     limit: params.limit,
@@ -67,7 +67,7 @@ export async function toolListEmails(
 // ── get_email ──────────────────────────────────────────────────────
 
 export async function toolGetEmail(env: Env, mailboxId: string, emailId: string) {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
   const email = await getFullEmail(stub, emailId);
   if (!email) return { error: "Email not found" };
   return email;
@@ -76,14 +76,14 @@ export async function toolGetEmail(env: Env, mailboxId: string, emailId: string)
 // ── get_thread ─────────────────────────────────────────────────────
 
 export async function toolGetThread(env: Env, mailboxId: string, threadId: string) {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
   return getFullThread(stub, threadId);
 }
 
 // ── search_emails ──────────────────────────────────────────────────
 
 export async function toolSearchEmails(env: Env, mailboxId: string, params: { query: string; folder?: string }) {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
   return (stub as unknown as MailboxSearchStub).searchEmails({
     query: params.query,
     folder: params.folder,
@@ -116,7 +116,7 @@ export async function toolDraftReply(
 ): Promise<
   { status: "draft_saved"; draftId: string; message: string; draft: Record<string, string> } | { error: string }
 > {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
 
   // Verify/sanitize if requested
   let processedBody = params.body.trim();
@@ -198,7 +198,7 @@ export async function toolDraftEmail(
   | { status: string; draftId: string; threadId?: string; message: string; draft?: Record<string, string> }
   | { error: string }
 > {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
 
   let processedBody = params.body.trim();
   if (params.runVerifyDraft) {
@@ -266,7 +266,7 @@ export async function toolUpdateDraft(
     bodyHtml?: string;
   },
 ): Promise<{ status: string; newDraftId: string; oldDraftId: string; message: string } | { error: string }> {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
 
   const oldDraft = (await stub.getEmail(params.draftId)) as EmailFull | null;
   if (!oldDraft) {
@@ -310,7 +310,7 @@ export async function toolUpdateDraft(
 // ── mark_email_read ────────────────────────────────────────────────
 
 export async function toolMarkEmailRead(env: Env, mailboxId: string, emailId: string, read: boolean) {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
   await stub.updateEmail(emailId, { read });
   return { status: "updated", emailId, read };
 }
@@ -318,7 +318,7 @@ export async function toolMarkEmailRead(env: Env, mailboxId: string, emailId: st
 // ── move_email ─────────────────────────────────────────────────────
 
 export async function toolMoveEmail(env: Env, mailboxId: string, emailId: string, folderId: string) {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
   const success = await stub.moveEmail(emailId, folderId);
   if (success) {
     return { status: "moved", emailId, folder: folderId };
@@ -329,7 +329,7 @@ export async function toolMoveEmail(env: Env, mailboxId: string, emailId: string
 // ── discard_draft ──────────────────────────────────────────────────
 
 export async function toolDiscardDraft(env: Env, mailboxId: string, draftId: string) {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
   const email = (await stub.getEmail(draftId)) as { folder_id?: string } | null;
   if (!email) {
     return { error: "Draft not found" };
@@ -344,7 +344,7 @@ export async function toolDiscardDraft(env: Env, mailboxId: string, draftId: str
 // ── delete_email ───────────────────────────────────────────────────
 
 export async function toolDeleteEmail(env: Env, mailboxId: string, emailId: string) {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
   const result = await stub.trashOrDeleteEmail(emailId);
   if (result === null) {
     return { error: "Email not found", emailId };
@@ -367,7 +367,7 @@ export async function toolSendReply(
   | { status: "accepted"; messageId: string; providerMessageId: string; message: string }
   | { error: string; code?: string | null }
 > {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
 
   // Check send rate limit
   const rateLimitError = await (stub as unknown as RateLimitStub).checkSendRateLimit();
@@ -450,7 +450,7 @@ export async function toolSendEmail(
   | { status: "accepted"; messageId: string; providerMessageId: string; message: string }
   | { error: string; code?: string | null }
 > {
-  const stub = getMailboxStub(env, mailboxId);
+  const stub = getMailboxStub(mailboxId);
 
   // Check send rate limit
   const rateLimitError = await (stub as unknown as RateLimitStub).checkSendRateLimit();

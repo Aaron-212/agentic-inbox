@@ -11,19 +11,16 @@
 import type { MailboxDO } from "../durableObject";
 import type { EmailFull } from "./schemas";
 import { Folders } from "../../shared/folders";
-import type { Env } from "../types";
+import { exports } from "cloudflare:workers";
 import { formatQuotedDate } from "../../shared/dates";
 
 // ── DO Stub ────────────────────────────────────────────────────────
 
 /**
  * Resolve a MailboxDO stub from a mailbox email address.
- * Replaces the repeated 3-line ns.idFromName / ns.get pattern.
  */
-export function getMailboxStub(env: Env, mailboxId: string): DurableObjectStub<MailboxDO> {
-  const ns = env.MAILBOX;
-  const id = ns.idFromName(mailboxId);
-  return ns.get(id);
+export function getMailboxStub(mailboxId: string): DurableObjectStub<MailboxDO> {
+  return exports.MailboxDO.getByName(mailboxId);
 }
 
 // ── Mailbox Listing ────────────────────────────────────────────────
