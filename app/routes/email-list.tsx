@@ -8,7 +8,7 @@ import { Button, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
 import {
   ArchiveIcon,
   ArrowBendUpLeftIcon,
-  ArrowsClockwiseIcon,
+  CheckIcon,
   EnvelopeOpenIcon,
   EnvelopeSimpleIcon,
   FileIcon,
@@ -20,17 +20,24 @@ import {
   TrashIcon,
   TrayIcon,
 } from "@phosphor-icons/react";
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router";
-import { Folders, getFolderDisplayName, getEmailDeleteLabel, getEmailDeleteConfirmation } from "shared/folders";
+import {
+  Folders,
+  getBatchEmailDeleteConfirmation,
+  getBatchEmailDeleteLabel,
+  getFolderDisplayName,
+  getEmailDeleteLabel,
+  getEmailDeleteConfirmation,
+} from "shared/folders";
 import { formatListDate } from "shared/dates";
+import EmailListHeader from "~/components/EmailListHeader";
 import MailPagination from "~/components/MailPagination";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { getSnippetText } from "~/lib/utils";
-import { useDeleteEmail, useEmails, useMarkThreadRead, useUpdateEmail } from "~/queries/emails";
+import { useBatchEmails, useDeleteEmail, useEmails, useMarkThreadRead, useUpdateEmail } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
-import { queryKeys } from "~/queries/keys";
+import { ApiError } from "~/services/api";
 import { useConfirmation } from "~/hooks/useConfirmation";
 import { useComposeStore } from "~/hooks/useComposeStore";
 import { useUIStore } from "~/hooks/useUIStore";
@@ -134,15 +141,20 @@ export default function EmailListRoute() {
   const { selectedEmailId, selectEmail, closePanel, startCompose } = useUIStore();
   const { confirm, confirmationDialog } = useConfirmation();
   const [page, setPage] = useState(1);
+  const [isSelectionMode, setIsSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [statusAnnouncement, setStatusAnnouncement] = useState("");
+  const lastToggledIdRef = useRef<string | null>(null);
+  const selectModeButtonRef = useRef<HTMLButtonElement>(null);
   const toastManager = useKumoToastManager();
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const requestedEmailId = searchParams.get("email");
 
-  const queryClient = useQueryClient();
   const updateEmail = useUpdateEmail();
   const markThreadRead = useMarkThreadRead();
   const deleteEmail = useDeleteEmail();
+  const batchEmails = useBatchEmails();
 
   const params = useMemo(
     () => ({
@@ -155,7 +167,7 @@ export default function EmailListRoute() {
 
   const { data: emailData, isFetching: isRefreshing } = useEmails(mailboxId, params, { refetchInterval: 30_000 });
 
-  const emails = emailData?.emails ?? [];
+  const emails = useMemo(() => emailData?.emails ?? [], [emailData?.emails]);
   const totalCount = emailData?.totalCount ?? 0;
 
   const { data: folders = [] } = useFolders(mailboxId);
@@ -165,7 +177,19 @@ export default function EmailListRoute() {
     return folder ? getFolderDisplayName(folder, found?.name) : m.inbox();
   }, [folders, folder]);
 
+  const moveToFolders = useMemo(() => folders.filter((f) => f.id !== folder), [folders, folder]);
+
   const isPanelOpen = selectedEmailId !== null;
+  const selectionActive = isSelectionMode && (emails.length > 0 || isRefreshing);
+
+  const exitSelectionMode = useCallback((restoreFocus = false) => {
+    setIsSelectionMode(false);
+    setSelectedIds(new Set());
+    lastToggledIdRef.current = null;
+    if (restoreFocus) {
+      requestAnimationFrame(() => selectModeButtonRef.current?.focus());
+    }
+  }, []);
 
   // Track folder identity to detect folder changes vs page changes
   const prevFolderRef = useRef<string | undefined>(undefined);
@@ -177,12 +201,33 @@ export default function EmailListRoute() {
     if (folderChanged) {
       closePanel();
       setPage(1);
+      exitSelectionMode();
     }
-  }, [mailboxId, folder, closePanel]);
+  }, [mailboxId, folder, closePanel, exitSelectionMode]);
 
   useEffect(() => {
     if (requestedEmailId) selectEmail(requestedEmailId);
   }, [requestedEmailId, location.key, mailboxId, folder, selectEmail]);
+
+  useEffect(() => {
+    if (!selectionActive) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (document.querySelector('[role="alertdialog"], [role="dialog"], [role="menu"]')) return;
+      event.preventDefault();
+      exitSelectionMode(true);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectionActive, exitSelectionMode]);
+
+  const handlePageChange = useCallback((nextPage: number) => {
+    setPage(nextPage);
+    setSelectedIds(new Set());
+    lastToggledIdRef.current = null;
+  }, []);
 
   const toggleStar = (e: React.MouseEvent, email: Email) => {
     e.preventDefault();
@@ -219,21 +264,150 @@ export default function EmailListRoute() {
     }
   };
 
-  const handleRefresh = () => {
-    if (mailboxId) {
-      queryClient.invalidateQueries({ queryKey: ["emails", mailboxId] });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.folders.list(mailboxId),
-      });
-    }
-  };
-
   // Thread-aware helpers
   const hasUnread = (email: Email): boolean => {
     if (email.thread_unread_count !== undefined) {
       return email.thread_unread_count > 0;
     }
     return !email.read;
+  };
+
+  const selectedEmails = useMemo(() => emails.filter((email) => selectedIds.has(email.id)), [emails, selectedIds]);
+  const selectedCount = selectedEmails.length;
+  const allVisibleSelected = emails.length > 0 && selectedCount === emails.length;
+  const someVisibleSelected = selectedCount > 0;
+  const markSelectedAsRead = selectedCount === 0 || selectedEmails.some(hasUnread);
+
+  const toggleEmailSelection = (emailId: string, shiftKey = false) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastToggledIdRef.current && lastToggledIdRef.current !== emailId) {
+        const startIdx = emails.findIndex((item) => item.id === lastToggledIdRef.current);
+        const endIdx = emails.findIndex((item) => item.id === emailId);
+        if (startIdx >= 0 && endIdx >= 0) {
+          const shouldSelect = !prev.has(emailId);
+          const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          for (let idx = from; idx <= to; idx++) {
+            const id = emails[idx].id;
+            if (shouldSelect) next.add(id);
+            else next.delete(id);
+          }
+          return next;
+        }
+      }
+      if (next.has(emailId)) next.delete(emailId);
+      else next.add(emailId);
+      return next;
+    });
+    lastToggledIdRef.current = emailId;
+  };
+
+  const handleToggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(emails.map((email) => email.id)));
+    }
+    lastToggledIdRef.current = null;
+  };
+
+  const partitionOpenDrafts = (targetIds: string[]) => {
+    if (!mailboxId) return { actionableIds: [], openComposers: [] };
+    const sessions = useComposeStore
+      .getState()
+      .sessions.filter(
+        (session) => session.mailboxId === mailboxId && session.draftId && targetIds.includes(session.draftId),
+      );
+    const openDraftIds = new Set(sessions.map((session) => session.draftId as string));
+    return {
+      actionableIds: targetIds.filter((id) => !openDraftIds.has(id)),
+      openComposers: sessions,
+    };
+  };
+
+  const handleBatchMove = async (targetFolderId: string) => {
+    if (!mailboxId || selectedCount === 0 || batchEmails.isPending) return;
+    const { actionableIds, openComposers } = partitionOpenDrafts(selectedEmails.map((email) => email.id));
+    if (openComposers.length > 0) {
+      useComposeStore.getState().restore(openComposers[0].id);
+      toastManager.add({ title: m.close_before_move() });
+    }
+    if (actionableIds.length === 0) return;
+
+    try {
+      await batchEmails.mutateAsync({
+        mailboxId,
+        payload: { action: "move", ids: actionableIds, folderId: targetFolderId },
+      });
+      if (selectedEmailId && actionableIds.includes(selectedEmailId)) closePanel();
+      const targetFolder = folders.find((f) => f.id === targetFolderId);
+      setStatusAnnouncement(
+        m.batch_moved({
+          conversations: m.conversations_count({ count: actionableIds.length }),
+          folder: getFolderDisplayName(targetFolderId, targetFolder?.name),
+        }),
+      );
+      exitSelectionMode(true);
+    } catch (error) {
+      toastManager.add({
+        title: error instanceof ApiError ? error.message : m.error_unexpected(),
+        variant: "error",
+      });
+    }
+  };
+
+  const handleBatchMarkRead = async (read: boolean) => {
+    if (!mailboxId || selectedCount === 0 || batchEmails.isPending) return;
+    const ids = selectedEmails.map((email) => email.id);
+    try {
+      await batchEmails.mutateAsync({
+        mailboxId,
+        payload: { action: "mark_read", ids, read },
+      });
+      const conversations = m.conversations_count({ count: ids.length });
+      setStatusAnnouncement(read ? m.batch_marked_read({ conversations }) : m.batch_marked_unread({ conversations }));
+      exitSelectionMode(true);
+    } catch (error) {
+      toastManager.add({
+        title: error instanceof ApiError ? error.message : m.error_unexpected(),
+        variant: "error",
+      });
+    }
+  };
+
+  const handleBatchDelete = async () => {
+    if (!mailboxId || selectedCount === 0 || batchEmails.isPending) return;
+    const { actionableIds, openComposers } = partitionOpenDrafts(selectedEmails.map((email) => email.id));
+    if (openComposers.length > 0) {
+      useComposeStore.getState().restore(openComposers[0].id);
+      toastManager.add({ title: m.discard_in_composer() });
+    }
+    if (actionableIds.length === 0) return;
+
+    const deleteLabel = getBatchEmailDeleteLabel(folder, actionableIds.length);
+    const confirmed = await confirm({
+      title: deleteLabel,
+      description: getBatchEmailDeleteConfirmation(folder, actionableIds.length),
+      confirmLabel: deleteLabel,
+    });
+    if (!confirmed) return;
+
+    try {
+      await batchEmails.mutateAsync({
+        mailboxId,
+        payload: { action: "delete", ids: actionableIds },
+      });
+      if (selectedEmailId && actionableIds.includes(selectedEmailId)) closePanel();
+      const conversations = m.conversations_count({ count: actionableIds.length });
+      const isPermanent = folder === Folders.TRASH || folder === Folders.DRAFT;
+      setStatusAnnouncement(isPermanent ? m.batch_deleted({ conversations }) : m.batch_trashed({ conversations }));
+      exitSelectionMode(true);
+    } catch (error) {
+      toastManager.add({
+        title: error instanceof ApiError ? error.message : m.error_unexpected(),
+        variant: "error",
+      });
+    }
   };
 
   const handleRowClick = (email: Email) => {
@@ -268,32 +442,30 @@ export default function EmailListRoute() {
   return (
     <MailboxSplitView selectedEmailId={selectedEmailId}>
       {confirmationDialog}
-      {/* Folder header */}
-      <div className="border-kumo-line flex h-12 shrink-0 items-center justify-between border-b px-4 md:px-5">
-        <h1 className="text-kumo-default text-lg font-semibold">{folderName}</h1>
-        <div className="flex items-center gap-1">
-          {totalCount > 0 && (
-            <span className="text-kumo-subtle mr-2 hidden text-sm sm:inline">
-              {m.conversations_count({ count: totalCount })}
-            </span>
-          )}
-          <Tooltip
-            content={isRefreshing ? m.refreshing() : m.refresh()}
-            side="bottom"
-            render={
-              <Button
-                variant="ghost"
-                shape="square"
-                size="sm"
-                icon={<ArrowsClockwiseIcon size={18} className={isRefreshing ? "animate-spin" : ""} />}
-                onClick={handleRefresh}
-                disabled={isRefreshing}
-                aria-label={m.refresh()}
-              />
-            }
-          />
-        </div>
-      </div>
+      <p role="status" aria-live="polite" className="sr-only">
+        {statusAnnouncement}
+      </p>
+
+      <EmailListHeader
+        folder={folder}
+        folderName={folderName}
+        totalCount={totalCount}
+        visibleCount={emails.length}
+        isSelectionMode={selectionActive}
+        selectedCount={selectedCount}
+        allVisibleSelected={allVisibleSelected}
+        someVisibleSelected={someVisibleSelected}
+        markAsRead={markSelectedAsRead}
+        isPending={batchEmails.isPending}
+        moveToFolders={moveToFolders}
+        selectModeButtonRef={selectModeButtonRef}
+        onEnterSelectionMode={() => setIsSelectionMode(true)}
+        onExitSelectionMode={() => exitSelectionMode(true)}
+        onToggleSelectAll={handleToggleSelectAll}
+        onMove={handleBatchMove}
+        onMarkRead={handleBatchMarkRead}
+        onDelete={handleBatchDelete}
+      />
 
       {/* Email rows */}
       <div className="flex-1 overflow-y-auto">
@@ -302,45 +474,85 @@ export default function EmailListRoute() {
         ) : emails.length > 0 ? (
           <div>
             {emails.map((email) => {
-              const isSelected = selectedEmailId === email.id;
+              const isBatchSelected = selectionActive && selectedIds.has(email.id);
+              const isHighlighted = selectionActive ? isBatchSelected : selectedEmailId === email.id;
               const summary = email.ai_summary?.trim();
               const snippet = summary || getSnippetText(email.snippet);
               return (
                 <div
                   key={email.id}
-                  role="button"
+                  role={selectionActive ? "checkbox" : "button"}
+                  aria-checked={selectionActive ? isBatchSelected : undefined}
                   tabIndex={0}
-                  onClick={() => handleRowClick(email)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
+                  onClick={(e) => {
+                    if (selectionActive) {
+                      toggleEmailSelection(email.id, e.shiftKey);
+                    } else {
                       handleRowClick(email);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (selectionActive) toggleEmailSelection(email.id, e.shiftKey);
+                      else handleRowClick(email);
+                    } else if (e.key === " ") {
+                      e.preventDefault();
+                    }
+                  }}
+                  onKeyUp={(e) => {
+                    if (e.key === " ") {
+                      if (selectionActive) toggleEmailSelection(email.id, e.shiftKey);
+                      else handleRowClick(email);
                     }
                   }}
                   className={`group border-kumo-line flex w-full cursor-pointer items-center gap-3 border-b px-4 py-2.5 text-left transition-colors md:px-6 md:py-3 ${
                     isPanelOpen ? "md:px-4 md:py-2.5" : ""
-                  } ${isSelected ? "bg-kumo-tint" : "hover:bg-kumo-tint"}`}
+                  } ${selectionActive ? "select-none" : ""} ${isHighlighted ? "bg-kumo-tint" : "hover:bg-kumo-tint"}`}
                 >
+                  {selectionActive && (
+                    <span
+                      aria-hidden="true"
+                      className={`flex size-4 shrink-0 items-center justify-center rounded-sm ring transition-colors ${
+                        isBatchSelected
+                          ? "bg-kumo-contrast ring-kumo-contrast text-kumo-inverse"
+                          : "bg-kumo-base ring-kumo-hairline"
+                      }`}
+                    >
+                      {isBatchSelected && <CheckIcon size={12} weight="bold" />}
+                    </span>
+                  )}
+
                   {/* Unread dot */}
                   <div className="flex w-2.5 shrink-0 justify-center">
                     {hasUnread(email) && <div className="bg-kumo-brand size-2 rounded-full" />}
                   </div>
 
                   {/* Star */}
-                  <button
-                    type="button"
-                    className="shrink-0 cursor-pointer border-0 bg-transparent p-0.5"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleStar(e, email);
-                    }}
-                  >
-                    <StarIcon
-                      size={16}
-                      weight={email.starred ? "fill" : "regular"}
-                      className={email.starred ? "text-kumo-warning" : "text-kumo-subtle hover:text-kumo-warning"}
-                    />
-                  </button>
+                  {selectionActive ? (
+                    <span aria-hidden="true" className="shrink-0 p-0.5">
+                      <StarIcon
+                        size={16}
+                        weight={email.starred ? "fill" : "regular"}
+                        className={email.starred ? "text-kumo-warning" : "text-kumo-subtle"}
+                      />
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="shrink-0 cursor-pointer border-0 bg-transparent p-0.5"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleStar(e, email);
+                      }}
+                    >
+                      <StarIcon
+                        size={16}
+                        weight={email.starred ? "fill" : "regular"}
+                        className={email.starred ? "text-kumo-warning" : "text-kumo-subtle hover:text-kumo-warning"}
+                      />
+                    </button>
+                  )}
 
                   {/* Content */}
                   <div className="min-w-0 flex-1">
@@ -388,42 +600,44 @@ export default function EmailListRoute() {
                   </div>
 
                   {/* Hover actions */}
-                  <div className="hidden shrink-0 items-center group-hover:flex">
-                    <Tooltip
-                      content={email.read ? m.mark_unread() : m.mark_read()}
-                      render={
-                        <Button
-                          variant="ghost"
-                          shape="square"
-                          size="sm"
-                          icon={email.read ? <EnvelopeSimpleIcon size={14} /> : <EnvelopeOpenIcon size={14} />}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (mailboxId)
-                              updateEmail.mutate({
-                                mailboxId,
-                                id: email.id,
-                                data: { read: !email.read },
-                              });
-                          }}
-                          aria-label={email.read ? m.mark_unread() : m.mark_read()}
-                        />
-                      }
-                    />
-                    <Tooltip
-                      content={getEmailDeleteLabel(email.folder_id)}
-                      render={
-                        <Button
-                          variant="ghost"
-                          shape="square"
-                          size="sm"
-                          icon={<TrashIcon size={14} />}
-                          onClick={(e) => handleDelete(e, email)}
-                          aria-label={getEmailDeleteLabel(email.folder_id)}
-                        />
-                      }
-                    />
-                  </div>
+                  {!selectionActive && (
+                    <div className="hidden shrink-0 items-center group-hover:flex">
+                      <Tooltip
+                        content={email.read ? m.mark_unread() : m.mark_read()}
+                        render={
+                          <Button
+                            variant="ghost"
+                            shape="square"
+                            size="sm"
+                            icon={email.read ? <EnvelopeSimpleIcon size={14} /> : <EnvelopeOpenIcon size={14} />}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (mailboxId)
+                                updateEmail.mutate({
+                                  mailboxId,
+                                  id: email.id,
+                                  data: { read: !email.read },
+                                });
+                            }}
+                            aria-label={email.read ? m.mark_unread() : m.mark_read()}
+                          />
+                        }
+                      />
+                      <Tooltip
+                        content={getEmailDeleteLabel(email.folder_id)}
+                        render={
+                          <Button
+                            variant="ghost"
+                            shape="square"
+                            size="sm"
+                            icon={<TrashIcon size={14} />}
+                            onClick={(e) => handleDelete(e, email)}
+                            aria-label={getEmailDeleteLabel(email.folder_id)}
+                          />
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -436,7 +650,7 @@ export default function EmailListRoute() {
       {/* Pagination */}
       {totalCount > PAGE_SIZE && (
         <div className="border-kumo-line flex shrink-0 justify-center border-t p-4">
-          <MailPagination page={page} setPage={setPage} perPage={PAGE_SIZE} totalCount={totalCount} />
+          <MailPagination page={page} setPage={handlePageChange} perPage={PAGE_SIZE} totalCount={totalCount} />
         </div>
       )}
     </MailboxSplitView>

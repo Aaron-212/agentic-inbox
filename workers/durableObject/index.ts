@@ -4,7 +4,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
-import { eq, and, or, asc, desc, sql } from "drizzle-orm";
+import { eq, and, or, asc, desc, sql, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { Folders } from "../../shared/folders";
@@ -681,6 +681,135 @@ export class MailboxDO extends DurableObject<Env> {
       .run();
 
     return true;
+  }
+
+  async batchMoveEmails(ids: string[], folderId: string) {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return { moved: 0 };
+
+    const folder = this.db
+      .select({ id: schema.folders.id })
+      .from(schema.folders)
+      .where(eq(schema.folders.id, folderId))
+      .get();
+
+    if (!folder) return null;
+
+    const now = Date.now();
+    const isAutoExpireFolder = folderId === Folders.TRASH || folderId === Folders.SPAM;
+
+    return this.ctx.storage.transactionSync(() => {
+      const existing = this.db
+        .select({ id: schema.emails.id, folder_id: schema.emails.folder_id })
+        .from(schema.emails)
+        .where(inArray(schema.emails.id, uniqueIds))
+        .all();
+
+      const targetIds = existing.filter((email) => email.folder_id !== folderId).map((email) => email.id);
+      if (targetIds.length > 0) {
+        this.db
+          .update(schema.emails)
+          .set({
+            folder_id: folderId,
+            read: folderId === Folders.TRASH ? 1 : undefined,
+            folder_entered_at: isAutoExpireFolder ? now : null,
+          })
+          .where(inArray(schema.emails.id, targetIds))
+          .run();
+      }
+
+      return { moved: targetIds.length };
+    });
+  }
+
+  async batchMarkRead(ids: string[], read: boolean) {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return { updated: 0, read };
+
+    return this.ctx.storage.transactionSync(() => {
+      const rows = this.db
+        .select({
+          id: schema.emails.id,
+          thread_id: schema.emails.thread_id,
+          folder_id: schema.emails.folder_id,
+        })
+        .from(schema.emails)
+        .where(inArray(schema.emails.id, uniqueIds))
+        .all();
+
+      if (rows.length === 0) return { updated: 0, read };
+
+      const existingIds = rows.map((row) => row.id);
+      this.db
+        .update(schema.emails)
+        .set({ read: read ? 1 : 0 })
+        .where(inArray(schema.emails.id, existingIds))
+        .run();
+
+      if (read) {
+        const threadIds = [
+          ...new Set(
+            rows
+              .filter((row) => row.thread_id && row.folder_id !== Folders.DRAFT)
+              .map((row) => row.thread_id as string),
+          ),
+        ];
+        if (threadIds.length > 0) {
+          this.db.update(schema.emails).set({ read: 1 }).where(inArray(schema.emails.thread_id, threadIds)).run();
+        }
+      }
+
+      return { updated: existingIds.length, read };
+    });
+  }
+
+  async batchDeleteEmails(ids: string[]) {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return { deleted: 0, trashed: 0 };
+
+    const now = Date.now();
+    const result = this.ctx.storage.transactionSync(() => {
+      const rows = this.db
+        .select({ id: schema.emails.id, folder_id: schema.emails.folder_id })
+        .from(schema.emails)
+        .where(inArray(schema.emails.id, uniqueIds))
+        .all();
+
+      const toDelete: string[] = [];
+      const toTrash: string[] = [];
+
+      for (const row of rows) {
+        if (row.folder_id === Folders.TRASH || row.folder_id === Folders.DRAFT) {
+          toDelete.push(row.id);
+        } else {
+          toTrash.push(row.id);
+        }
+      }
+
+      for (const id of toDelete) {
+        this.#queueEmailDeletion(id);
+      }
+
+      if (toTrash.length > 0) {
+        this.db
+          .update(schema.emails)
+          .set({
+            folder_id: Folders.TRASH,
+            read: 1,
+            folder_entered_at: now,
+          })
+          .where(inArray(schema.emails.id, toTrash))
+          .run();
+      }
+
+      return { deleted: toDelete.length, trashed: toTrash.length };
+    });
+
+    if (result.deleted > 0) {
+      await this.#deletePendingAttachments();
+    }
+
+    return result;
   }
 
   // ── Search (raw SQL — dynamic condition builder) ───────────────

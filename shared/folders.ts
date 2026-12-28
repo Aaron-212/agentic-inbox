@@ -80,3 +80,13 @@ export function getEmailDeleteConfirmation(folderId: string | null | undefined):
   if (folderId === Folders.DRAFT) return m.discard_confirm();
   return folderId === Folders.TRASH ? m.permanent_delete_confirm() : m.trash_confirm();
 }
+
+export function getBatchEmailDeleteLabel(folderId: string | null | undefined, count: number): string {
+  if (folderId === Folders.DRAFT) return count === 1 ? m.discard_draft() : m.discard_drafts();
+  return folderId === Folders.TRASH ? m.delete_permanently() : m.move_trash();
+}
+
+export function getBatchEmailDeleteConfirmation(folderId: string | null | undefined, count: number): string {
+  if (folderId === Folders.DRAFT) return m.discard_batch_confirm({ count });
+  return folderId === Folders.TRASH ? m.permanent_delete_batch_confirm({ count }) : m.trash_batch_confirm({ count });
+}

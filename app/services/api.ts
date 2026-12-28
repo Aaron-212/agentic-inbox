@@ -89,6 +89,11 @@ interface EmailListResponse {
   totalCount: number;
 }
 
+export type BatchEmailPayload =
+  | { action: "move"; ids: string[]; folderId: string }
+  | { action: "mark_read"; ids: string[]; read: boolean }
+  | { action: "delete"; ids: string[] };
+
 // ---------- API client ----------
 
 const api = {
@@ -117,6 +122,11 @@ const api = {
   deleteEmail: (mailboxId: string, id: string) => del<void>(`/api/v1/mailboxes/${mailboxId}/emails/${id}`),
   moveEmail: (mailboxId: string, id: string, folderId: string) =>
     post<void>(`/api/v1/mailboxes/${mailboxId}/emails/${id}/move`, { folderId }),
+  batchEmails: (mailboxId: string, payload: BatchEmailPayload) =>
+    post<{ status: string; moved?: number; updated?: number; deleted?: number; trashed?: number }>(
+      `/api/v1/mailboxes/${mailboxId}/emails/batch`,
+      payload,
+    ),
   getThread: (mailboxId: string, threadId: string, opts?: { signal?: AbortSignal }) =>
     get<Email[]>(`/api/v1/mailboxes/${mailboxId}/threads/${threadId}`, { signal: opts?.signal }),
   markThreadRead: (mailboxId: string, threadId: string) =>

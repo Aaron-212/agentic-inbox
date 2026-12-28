@@ -87,6 +87,23 @@ const DraftBody = z.object({
   compose_mode: z.enum(["new", "reply", "reply-all", "forward"]).optional(),
 });
 
+const BatchEmailsBody = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("move"),
+    ids: z.array(z.string().min(1)).min(1).max(100),
+    folderId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal("mark_read"),
+    ids: z.array(z.string().min(1)).min(1).max(100),
+    read: z.boolean().default(true),
+  }),
+  z.object({
+    action: z.literal("delete"),
+    ids: z.array(z.string().min(1)).min(1).max(100),
+  }),
+]);
+
 // -- Helpers --------------------------------------------------------
 
 function slugify(text: string) {
@@ -322,6 +339,23 @@ app.post("/api/v1/mailboxes/:mailboxId/drafts", async (c: AppContext) => {
   });
   if (!saved) return c.json({ error: "This message is no longer a draft." }, 409);
   return c.json({ id: messageId, status: "draft", subject: subject || "", recipient: to || "", date: now }, 201);
+});
+
+app.post("/api/v1/mailboxes/:mailboxId/emails/batch", async (c: AppContext) => {
+  const parsed = BatchEmailsBody.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || "Invalid batch request" }, 400);
+
+  const payload = parsed.data;
+  if (payload.action === "move") {
+    const result = await c.var.mailboxStub.batchMoveEmails(payload.ids, payload.folderId);
+    return result ? c.json({ status: "moved", ...result }) : c.json({ error: "Folder not found" }, 400);
+  }
+  if (payload.action === "mark_read") {
+    const result = await c.var.mailboxStub.batchMarkRead(payload.ids, payload.read);
+    return c.json({ status: "updated", ...result });
+  }
+  const result = await c.var.mailboxStub.batchDeleteEmails(payload.ids);
+  return c.json({ status: "deleted", ...result });
 });
 
 app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {

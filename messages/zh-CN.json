@@ -326,5 +326,48 @@
     }
   ],
   "close_sidebar": "关闭侧边栏",
-  "resize_folders": "调整文件夹侧边栏大小"
+  "resize_folders": "调整文件夹侧边栏大小",
+  "select_emails": "选择模式",
+  "exit_selection_mode": "退出选择模式",
+  "select_all": "全选",
+  "deselect_all": "取消全选",
+  "batch_actions": "批量操作",
+  "selected_count": [
+    {
+      "declarations": ["input count", "local formattedCount = count: number"],
+      "match": {
+        "*": "已选{formattedCount}项"
+      }
+    }
+  ],
+  "discard_drafts": "丢弃草稿",
+  "permanent_delete_batch_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local formattedCount = count: number"],
+      "match": {
+        "countPlural=*": "确定要永久删除这{formattedCount}封邮件吗？此操作无法撤销。"
+      }
+    }
+  ],
+  "trash_batch_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local formattedCount = count: number"],
+      "match": {
+        "countPlural=*": "确定要将这{formattedCount}封邮件移至已删除吗？邮件保留至少一天后，会在每日清理时永久删除。"
+      }
+    }
+  ],
+  "discard_batch_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local formattedCount = count: number"],
+      "match": {
+        "countPlural=*": "确定要丢弃这{formattedCount}份草稿吗？"
+      }
+    }
+  ],
+  "batch_moved": "已将{conversations}移至{folder}",
+  "batch_marked_read": "已将{conversations}标为已读",
+  "batch_marked_unread": "已将{conversations}标为未读",
+  "batch_deleted": "已删除{conversations}",
+  "batch_trashed": "已将{conversations}移至已删除"
 }

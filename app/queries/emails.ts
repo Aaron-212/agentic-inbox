@@ -3,7 +3,7 @@
 // Modified by Aaron Ruan.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import api from "~/services/api";
+import api, { type BatchEmailPayload } from "~/services/api";
 import type { Email } from "~/types";
 import { queryKeys } from "./keys";
 import { isDeliveryPending } from "shared/delivery";
@@ -197,6 +197,15 @@ export function useMoveEmail() {
   return useMutation({
     mutationFn: ({ mailboxId, id, folderId }: { mailboxId: string; id: string; folderId: string }) =>
       api.moveEmail(mailboxId, id, folderId),
+    onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
+  });
+}
+
+export function useBatchEmails() {
+  const invalidate = useInvalidateEmailData();
+  return useMutation({
+    mutationFn: ({ mailboxId, payload }: { mailboxId: string; payload: BatchEmailPayload }) =>
+      api.batchEmails(mailboxId, payload),
     onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
   });
 }

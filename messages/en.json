@@ -330,5 +330,51 @@
     }
   ],
   "close_sidebar": "Close sidebar",
-  "resize_folders": "Resize folder sidebar"
+  "resize_folders": "Resize folder sidebar",
+  "select_emails": "Selection mode",
+  "exit_selection_mode": "Exit selection mode",
+  "select_all": "Select all",
+  "deselect_all": "Deselect all",
+  "batch_actions": "Batch actions",
+  "selected_count": [
+    {
+      "declarations": ["input count", "local formattedCount = count: number"],
+      "match": {
+        "*": "{formattedCount} selected"
+      }
+    }
+  ],
+  "discard_drafts": "Discard drafts",
+  "permanent_delete_batch_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local formattedCount = count: number"],
+      "match": {
+        "countPlural=one": "Permanently delete this email? This cannot be undone.",
+        "countPlural=*": "Permanently delete {formattedCount} emails? This cannot be undone."
+      }
+    }
+  ],
+  "trash_batch_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local formattedCount = count: number"],
+      "match": {
+        "countPlural=one": "Move this email to Trash? It will be permanently deleted during daily cleanup after at least one day.",
+        "countPlural=*": "Move {formattedCount} emails to Trash? They will be permanently deleted during daily cleanup after at least one day."
+      }
+    }
+  ],
+  "discard_batch_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local formattedCount = count: number"],
+      "match": {
+        "countPlural=one": "Discard this draft?",
+        "countPlural=*": "Discard {formattedCount} drafts?"
+      }
+    }
+  ],
+  "batch_moved": "{conversations} moved to {folder}",
+  "batch_marked_read": "{conversations} marked as read",
+  "batch_marked_unread": "{conversations} marked as unread",
+  "batch_deleted": "{conversations} deleted",
+  "batch_trashed": "{conversations} moved to Trash"
 }
