@@ -39,6 +39,15 @@ export function useEmails(
     },
     enabled: !!mailboxId && (options?.enabled ?? true),
     refetchInterval: options?.refetchInterval,
+    placeholderData: (previousData, previousQuery) => {
+      if (!mailboxId || !previousData || !previousQuery) return undefined;
+      const prevKey = previousQuery.queryKey;
+      const prevParams = prevKey[2] as Record<string, string> | undefined;
+      if (prevKey[0] === "emails" && prevKey[1] === mailboxId && prevParams?.folder === queryParams.folder) {
+        return previousData;
+      }
+      return undefined;
+    },
   });
 }
 

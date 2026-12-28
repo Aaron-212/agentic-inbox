@@ -683,6 +683,14 @@ export class MailboxDO extends DurableObject<Env> {
     return true;
   }
 
+  #chunkIds<T>(items: T[], size = 50): T[][] {
+    const chunks: T[][] = [];
+    for (let i = 0; i < items.length; i += size) {
+      chunks.push(items.slice(i, i + size));
+    }
+    return chunks;
+  }
+
   async batchMoveEmails(ids: string[], folderId: string) {
     const uniqueIds = [...new Set(ids)];
     if (uniqueIds.length === 0) return { moved: 0 };
@@ -699,14 +707,19 @@ export class MailboxDO extends DurableObject<Env> {
     const isAutoExpireFolder = folderId === Folders.TRASH || folderId === Folders.SPAM;
 
     return this.ctx.storage.transactionSync(() => {
-      const existing = this.db
-        .select({ id: schema.emails.id, folder_id: schema.emails.folder_id })
-        .from(schema.emails)
-        .where(inArray(schema.emails.id, uniqueIds))
-        .all();
+      const existing: Array<{ id: string; folder_id: string }> = [];
+      for (const chunk of this.#chunkIds(uniqueIds)) {
+        existing.push(
+          ...this.db
+            .select({ id: schema.emails.id, folder_id: schema.emails.folder_id })
+            .from(schema.emails)
+            .where(inArray(schema.emails.id, chunk))
+            .all(),
+        );
+      }
 
       const targetIds = existing.filter((email) => email.folder_id !== folderId).map((email) => email.id);
-      if (targetIds.length > 0) {
+      for (const chunk of this.#chunkIds(targetIds)) {
         this.db
           .update(schema.emails)
           .set({
@@ -714,7 +727,7 @@ export class MailboxDO extends DurableObject<Env> {
             read: folderId === Folders.TRASH ? 1 : undefined,
             folder_entered_at: isAutoExpireFolder ? now : null,
           })
-          .where(inArray(schema.emails.id, targetIds))
+          .where(inArray(schema.emails.id, chunk))
           .run();
       }
 
@@ -727,24 +740,31 @@ export class MailboxDO extends DurableObject<Env> {
     if (uniqueIds.length === 0) return { updated: 0, read };
 
     return this.ctx.storage.transactionSync(() => {
-      const rows = this.db
-        .select({
-          id: schema.emails.id,
-          thread_id: schema.emails.thread_id,
-          folder_id: schema.emails.folder_id,
-        })
-        .from(schema.emails)
-        .where(inArray(schema.emails.id, uniqueIds))
-        .all();
+      const rows: Array<{ id: string; thread_id: string | null; folder_id: string }> = [];
+      for (const chunk of this.#chunkIds(uniqueIds)) {
+        rows.push(
+          ...this.db
+            .select({
+              id: schema.emails.id,
+              thread_id: schema.emails.thread_id,
+              folder_id: schema.emails.folder_id,
+            })
+            .from(schema.emails)
+            .where(inArray(schema.emails.id, chunk))
+            .all(),
+        );
+      }
 
       if (rows.length === 0) return { updated: 0, read };
 
       const existingIds = rows.map((row) => row.id);
-      this.db
-        .update(schema.emails)
-        .set({ read: read ? 1 : 0 })
-        .where(inArray(schema.emails.id, existingIds))
-        .run();
+      for (const chunk of this.#chunkIds(existingIds)) {
+        this.db
+          .update(schema.emails)
+          .set({ read: read ? 1 : 0 })
+          .where(inArray(schema.emails.id, chunk))
+          .run();
+      }
 
       if (read) {
         const threadIds = [
@@ -754,8 +774,8 @@ export class MailboxDO extends DurableObject<Env> {
               .map((row) => row.thread_id as string),
           ),
         ];
-        if (threadIds.length > 0) {
-          this.db.update(schema.emails).set({ read: 1 }).where(inArray(schema.emails.thread_id, threadIds)).run();
+        for (const chunk of this.#chunkIds(threadIds)) {
+          this.db.update(schema.emails).set({ read: 1 }).where(inArray(schema.emails.thread_id, chunk)).run();
         }
       }
 
@@ -769,11 +789,16 @@ export class MailboxDO extends DurableObject<Env> {
 
     const now = Date.now();
     const result = this.ctx.storage.transactionSync(() => {
-      const rows = this.db
-        .select({ id: schema.emails.id, folder_id: schema.emails.folder_id })
-        .from(schema.emails)
-        .where(inArray(schema.emails.id, uniqueIds))
-        .all();
+      const rows: Array<{ id: string; folder_id: string }> = [];
+      for (const chunk of this.#chunkIds(uniqueIds)) {
+        rows.push(
+          ...this.db
+            .select({ id: schema.emails.id, folder_id: schema.emails.folder_id })
+            .from(schema.emails)
+            .where(inArray(schema.emails.id, chunk))
+            .all(),
+        );
+      }
 
       const toDelete: string[] = [];
       const toTrash: string[] = [];
@@ -790,7 +815,7 @@ export class MailboxDO extends DurableObject<Env> {
         this.#queueEmailDeletion(id);
       }
 
-      if (toTrash.length > 0) {
+      for (const chunk of this.#chunkIds(toTrash)) {
         this.db
           .update(schema.emails)
           .set({
@@ -798,7 +823,7 @@ export class MailboxDO extends DurableObject<Env> {
             read: 1,
             folder_entered_at: now,
           })
-          .where(inArray(schema.emails.id, toTrash))
+          .where(inArray(schema.emails.id, chunk))
           .run();
       }
 

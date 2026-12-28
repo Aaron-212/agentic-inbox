@@ -90,17 +90,17 @@ const DraftBody = z.object({
 const BatchEmailsBody = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("move"),
-    ids: z.array(z.string().min(1)).min(1).max(100),
+    ids: z.array(z.string().min(1)).min(1).max(1000),
     folderId: z.string().min(1),
   }),
   z.object({
     action: z.literal("mark_read"),
-    ids: z.array(z.string().min(1)).min(1).max(100),
+    ids: z.array(z.string().min(1)).min(1).max(1000),
     read: z.boolean().default(true),
   }),
   z.object({
     action: z.literal("delete"),
-    ids: z.array(z.string().min(1)).min(1).max(100),
+    ids: z.array(z.string().min(1)).min(1).max(1000),
   }),
 ]);
 

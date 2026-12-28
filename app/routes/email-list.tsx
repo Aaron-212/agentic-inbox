@@ -20,6 +20,7 @@ import {
   TrashIcon,
   TrayIcon,
 } from "@phosphor-icons/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router";
 import {
@@ -37,6 +38,7 @@ import MailboxSplitView from "~/components/MailboxSplitView";
 import { getSnippetText } from "~/lib/utils";
 import { useBatchEmails, useDeleteEmail, useEmails, useMarkThreadRead, useUpdateEmail } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
+import { queryKeys } from "~/queries/keys";
 import { ApiError } from "~/services/api";
 import { useConfirmation } from "~/hooks/useConfirmation";
 import { useComposeStore } from "~/hooks/useComposeStore";
@@ -44,6 +46,14 @@ import { useUIStore } from "~/hooks/useUIStore";
 import type { Email } from "~/types";
 
 const PAGE_SIZE = 25;
+
+// Thread-aware helper
+function hasUnread(email: Email): boolean {
+  if (email.thread_unread_count !== undefined) {
+    return email.thread_unread_count > 0;
+  }
+  return !email.read;
+}
 
 const getFolderEmptyStates = (): Record<
   string,
@@ -142,7 +152,7 @@ export default function EmailListRoute() {
   const { confirm, confirmationDialog } = useConfirmation();
   const [page, setPage] = useState(1);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [selectedEntries, setSelectedEntries] = useState<Map<string, { hasUnread: boolean }>>(() => new Map());
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
   const lastToggledIdRef = useRef<string | null>(null);
   const selectModeButtonRef = useRef<HTMLButtonElement>(null);
@@ -151,6 +161,7 @@ export default function EmailListRoute() {
   const location = useLocation();
   const requestedEmailId = searchParams.get("email");
 
+  const queryClient = useQueryClient();
   const updateEmail = useUpdateEmail();
   const markThreadRead = useMarkThreadRead();
   const deleteEmail = useDeleteEmail();
@@ -165,7 +176,11 @@ export default function EmailListRoute() {
     [folder, page],
   );
 
-  const { data: emailData, isFetching: isRefreshing } = useEmails(mailboxId, params, { refetchInterval: 30_000 });
+  const {
+    data: emailData,
+    isFetching: isRefreshing,
+    isPlaceholderData,
+  } = useEmails(mailboxId, params, { refetchInterval: 30_000 });
 
   const emails = useMemo(() => emailData?.emails ?? [], [emailData?.emails]);
   const totalCount = emailData?.totalCount ?? 0;
@@ -180,11 +195,11 @@ export default function EmailListRoute() {
   const moveToFolders = useMemo(() => folders.filter((f) => f.id !== folder), [folders, folder]);
 
   const isPanelOpen = selectedEmailId !== null;
-  const selectionActive = isSelectionMode && (emails.length > 0 || isRefreshing);
+  const selectionActive = isSelectionMode && (emails.length > 0 || isRefreshing || selectedEntries.size > 0);
 
   const exitSelectionMode = useCallback((restoreFocus = false) => {
     setIsSelectionMode(false);
-    setSelectedIds(new Set());
+    setSelectedEntries(new Map());
     lastToggledIdRef.current = null;
     if (restoreFocus) {
       requestAnimationFrame(() => selectModeButtonRef.current?.focus());
@@ -225,9 +240,17 @@ export default function EmailListRoute() {
 
   const handlePageChange = useCallback((nextPage: number) => {
     setPage(nextPage);
-    setSelectedIds(new Set());
     lastToggledIdRef.current = null;
   }, []);
+
+  const handleRefresh = useCallback(() => {
+    if (mailboxId) {
+      queryClient.invalidateQueries({ queryKey: ["emails", mailboxId] });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.folders.list(mailboxId),
+      });
+    }
+  }, [mailboxId, queryClient]);
 
   const toggleStar = (e: React.MouseEvent, email: Email) => {
     e.preventDefault();
@@ -261,53 +284,69 @@ export default function EmailListRoute() {
       if (!confirmed) return;
       deleteEmail.mutate({ mailboxId, id: emailId });
       if (selectedEmailId === emailId) closePanel();
+      if (emails.length <= 1 && page > 1) setPage(page - 1);
     }
   };
 
-  // Thread-aware helpers
-  const hasUnread = (email: Email): boolean => {
-    if (email.thread_unread_count !== undefined) {
-      return email.thread_unread_count > 0;
+  const emailsById = useMemo(() => new Map(emails.map((email) => [email.id, email])), [emails]);
+  const selectedCount = selectedEntries.size;
+  const visibleSelectedCount = useMemo(
+    () => emails.reduce((count, email) => count + (selectedEntries.has(email.id) ? 1 : 0), 0),
+    [emails, selectedEntries],
+  );
+  const allVisibleSelected = !isPlaceholderData && emails.length > 0 && visibleSelectedCount === emails.length;
+  const someVisibleSelected = !isPlaceholderData && visibleSelectedCount > 0;
+  const markSelectedAsRead = useMemo(() => {
+    if (selectedEntries.size === 0) return true;
+    for (const [id, entry] of selectedEntries) {
+      const liveEmail = emailsById.get(id);
+      if (liveEmail ? hasUnread(liveEmail) : entry.hasUnread) {
+        return true;
+      }
     }
-    return !email.read;
-  };
+    return false;
+  }, [selectedEntries, emailsById]);
 
-  const selectedEmails = useMemo(() => emails.filter((email) => selectedIds.has(email.id)), [emails, selectedIds]);
-  const selectedCount = selectedEmails.length;
-  const allVisibleSelected = emails.length > 0 && selectedCount === emails.length;
-  const someVisibleSelected = selectedCount > 0;
-  const markSelectedAsRead = selectedCount === 0 || selectedEmails.some(hasUnread);
-
-  const toggleEmailSelection = (emailId: string, shiftKey = false) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (shiftKey && lastToggledIdRef.current && lastToggledIdRef.current !== emailId) {
+  const toggleEmailSelection = (email: Email, shiftKey = false) => {
+    if (isPlaceholderData) return;
+    setSelectedEntries((prev) => {
+      const next = new Map(prev);
+      if (shiftKey && lastToggledIdRef.current && lastToggledIdRef.current !== email.id) {
         const startIdx = emails.findIndex((item) => item.id === lastToggledIdRef.current);
-        const endIdx = emails.findIndex((item) => item.id === emailId);
+        const endIdx = emails.findIndex((item) => item.id === email.id);
         if (startIdx >= 0 && endIdx >= 0) {
-          const shouldSelect = !prev.has(emailId);
+          const shouldSelect = !prev.has(email.id);
           const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
           for (let idx = from; idx <= to; idx++) {
-            const id = emails[idx].id;
-            if (shouldSelect) next.add(id);
-            else next.delete(id);
+            const item = emails[idx];
+            if (shouldSelect) next.set(item.id, { hasUnread: hasUnread(item) });
+            else next.delete(item.id);
           }
           return next;
         }
       }
-      if (next.has(emailId)) next.delete(emailId);
-      else next.add(emailId);
+      if (next.has(email.id)) next.delete(email.id);
+      else next.set(email.id, { hasUnread: hasUnread(email) });
       return next;
     });
-    lastToggledIdRef.current = emailId;
+    lastToggledIdRef.current = email.id;
   };
 
   const handleToggleSelectAll = () => {
-    if (allVisibleSelected) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(emails.map((email) => email.id)));
-    }
+    if (isPlaceholderData) return;
+    setSelectedEntries((prev) => {
+      const next = new Map(prev);
+      if (allVisibleSelected) {
+        for (const email of emails) {
+          next.delete(email.id);
+        }
+      } else {
+        for (const email of emails) {
+          next.set(email.id, { hasUnread: hasUnread(email) });
+        }
+      }
+      return next;
+    });
     lastToggledIdRef.current = null;
   };
 
@@ -327,7 +366,7 @@ export default function EmailListRoute() {
 
   const handleBatchMove = async (targetFolderId: string) => {
     if (!mailboxId || selectedCount === 0 || batchEmails.isPending) return;
-    const { actionableIds, openComposers } = partitionOpenDrafts(selectedEmails.map((email) => email.id));
+    const { actionableIds, openComposers } = partitionOpenDrafts([...selectedEntries.keys()]);
     if (openComposers.length > 0) {
       useComposeStore.getState().restore(openComposers[0].id);
       toastManager.add({ title: m.close_before_move() });
@@ -340,6 +379,8 @@ export default function EmailListRoute() {
         payload: { action: "move", ids: actionableIds, folderId: targetFolderId },
       });
       if (selectedEmailId && actionableIds.includes(selectedEmailId)) closePanel();
+      const maxPage = Math.max(1, Math.ceil(Math.max(0, totalCount - actionableIds.length) / PAGE_SIZE));
+      if (page > maxPage) setPage(maxPage);
       const targetFolder = folders.find((f) => f.id === targetFolderId);
       setStatusAnnouncement(
         m.batch_moved({
@@ -358,7 +399,7 @@ export default function EmailListRoute() {
 
   const handleBatchMarkRead = async (read: boolean) => {
     if (!mailboxId || selectedCount === 0 || batchEmails.isPending) return;
-    const ids = selectedEmails.map((email) => email.id);
+    const ids = [...selectedEntries.keys()];
     try {
       await batchEmails.mutateAsync({
         mailboxId,
@@ -377,7 +418,7 @@ export default function EmailListRoute() {
 
   const handleBatchDelete = async () => {
     if (!mailboxId || selectedCount === 0 || batchEmails.isPending) return;
-    const { actionableIds, openComposers } = partitionOpenDrafts(selectedEmails.map((email) => email.id));
+    const { actionableIds, openComposers } = partitionOpenDrafts([...selectedEntries.keys()]);
     if (openComposers.length > 0) {
       useComposeStore.getState().restore(openComposers[0].id);
       toastManager.add({ title: m.discard_in_composer() });
@@ -398,6 +439,8 @@ export default function EmailListRoute() {
         payload: { action: "delete", ids: actionableIds },
       });
       if (selectedEmailId && actionableIds.includes(selectedEmailId)) closePanel();
+      const maxPage = Math.max(1, Math.ceil(Math.max(0, totalCount - actionableIds.length) / PAGE_SIZE));
+      if (page > maxPage) setPage(maxPage);
       const conversations = m.conversations_count({ count: actionableIds.length });
       const isPermanent = folder === Folders.TRASH || folder === Folders.DRAFT;
       setStatusAnnouncement(isPermanent ? m.batch_deleted({ conversations }) : m.batch_trashed({ conversations }));
@@ -452,6 +495,8 @@ export default function EmailListRoute() {
         totalCount={totalCount}
         visibleCount={emails.length}
         isSelectionMode={selectionActive}
+        isRefreshing={isRefreshing}
+        isPageTransitioning={isPlaceholderData}
         selectedCount={selectedCount}
         allVisibleSelected={allVisibleSelected}
         someVisibleSelected={someVisibleSelected}
@@ -459,6 +504,7 @@ export default function EmailListRoute() {
         isPending={batchEmails.isPending}
         moveToFolders={moveToFolders}
         selectModeButtonRef={selectModeButtonRef}
+        onRefresh={handleRefresh}
         onEnterSelectionMode={() => setIsSelectionMode(true)}
         onExitSelectionMode={() => exitSelectionMode(true)}
         onToggleSelectAll={handleToggleSelectAll}
@@ -472,9 +518,9 @@ export default function EmailListRoute() {
         {isRefreshing && emails.length === 0 ? (
           <EmailListSkeleton />
         ) : emails.length > 0 ? (
-          <div>
+          <div className={isPlaceholderData ? "pointer-events-none opacity-60 transition-opacity" : undefined}>
             {emails.map((email) => {
-              const isBatchSelected = selectionActive && selectedIds.has(email.id);
+              const isBatchSelected = selectionActive && selectedEntries.has(email.id);
               const isHighlighted = selectionActive ? isBatchSelected : selectedEmailId === email.id;
               const summary = email.ai_summary?.trim();
               const snippet = summary || getSnippetText(email.snippet);
@@ -485,8 +531,9 @@ export default function EmailListRoute() {
                   aria-checked={selectionActive ? isBatchSelected : undefined}
                   tabIndex={0}
                   onClick={(e) => {
+                    if (isPlaceholderData) return;
                     if (selectionActive) {
-                      toggleEmailSelection(email.id, e.shiftKey);
+                      toggleEmailSelection(email, e.shiftKey);
                     } else {
                       handleRowClick(email);
                     }
@@ -494,7 +541,8 @@ export default function EmailListRoute() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      if (selectionActive) toggleEmailSelection(email.id, e.shiftKey);
+                      if (isPlaceholderData) return;
+                      if (selectionActive) toggleEmailSelection(email, e.shiftKey);
                       else handleRowClick(email);
                     } else if (e.key === " ") {
                       e.preventDefault();
@@ -502,7 +550,8 @@ export default function EmailListRoute() {
                   }}
                   onKeyUp={(e) => {
                     if (e.key === " ") {
-                      if (selectionActive) toggleEmailSelection(email.id, e.shiftKey);
+                      if (isPlaceholderData) return;
+                      if (selectionActive) toggleEmailSelection(email, e.shiftKey);
                       else handleRowClick(email);
                     }
                   }}

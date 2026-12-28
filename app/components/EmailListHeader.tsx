@@ -7,6 +7,7 @@ import { getBatchEmailDeleteLabel, getFolderDisplayName } from "shared/folders";
 
 import { Button, Checkbox, DropdownMenu, Tooltip } from "@cloudflare/kumo";
 import {
+  ArrowsClockwiseIcon,
   CheckSquareIcon,
   EnvelopeOpenIcon,
   EnvelopeSimpleIcon,
@@ -23,6 +24,8 @@ interface EmailListHeaderProps {
   totalCount: number;
   visibleCount: number;
   isSelectionMode: boolean;
+  isRefreshing: boolean;
+  isPageTransitioning: boolean;
   selectedCount: number;
   allVisibleSelected: boolean;
   someVisibleSelected: boolean;
@@ -30,6 +33,7 @@ interface EmailListHeaderProps {
   isPending: boolean;
   moveToFolders: Folder[];
   selectModeButtonRef: RefObject<HTMLButtonElement | null>;
+  onRefresh: () => void;
   onEnterSelectionMode: () => void;
   onExitSelectionMode: () => void;
   onToggleSelectAll: () => void;
@@ -47,6 +51,8 @@ export default function EmailListHeader({
   totalCount,
   visibleCount,
   isSelectionMode,
+  isRefreshing,
+  isPageTransitioning,
   selectedCount,
   allVisibleSelected,
   someVisibleSelected,
@@ -54,6 +60,7 @@ export default function EmailListHeader({
   isPending,
   moveToFolders,
   selectModeButtonRef,
+  onRefresh,
   onEnterSelectionMode,
   onExitSelectionMode,
   onToggleSelectAll,
@@ -131,7 +138,7 @@ export default function EmailListHeader({
             checked={allVisibleSelected}
             indeterminate={someVisibleSelected && !allVisibleSelected}
             onCheckedChange={onToggleSelectAll}
-            disabled={visibleCount === 0 || isPending}
+            disabled={visibleCount === 0 || isPending || isPageTransitioning}
             aria-label={allVisibleSelected ? m.deselect_all() : m.select_all()}
           />
         )}
@@ -290,6 +297,24 @@ export default function EmailListHeader({
                 onClick={onEnterSelectionMode}
                 disabled={visibleCount === 0}
                 aria-label={m.select_emails()}
+              />
+            }
+          />
+          <Tooltip
+            content={isRefreshing ? m.refreshing() : m.refresh()}
+            side="bottom"
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                shape="square"
+                size="sm"
+                icon={
+                  <ArrowsClockwiseIcon size={18} aria-hidden="true" className={isRefreshing ? "animate-spin" : ""} />
+                }
+                onClick={onRefresh}
+                disabled={isRefreshing}
+                aria-label={m.refresh()}
               />
             }
           />
