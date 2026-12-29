@@ -93,19 +93,45 @@ export default function EmailIframe({ body, autoSize }: EmailIframeProps) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: https:; script-src 'unsafe-inline';">
 <style>
 * { box-sizing: border-box; }
+:root {
+	color-scheme: light dark;
+	--email-text: #1a1a1a;
+	--email-link: #2563eb;
+	--email-quote-border: #d1d5db;
+	--email-quote-text: #6b7280;
+	--email-code-bg: #f3f4f6;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--email-text: #f5f5f5;
+		--email-link: #60a5fa;
+		--email-quote-border: #404040;
+		--email-quote-text: #a3a3a3;
+		--email-code-bg: #262626;
+	}
+}
+@supports (color: light-dark(white, black)) {
+	:root {
+		--email-text: light-dark(#1a1a1a, #f5f5f5);
+		--email-link: light-dark(#2563eb, #60a5fa);
+		--email-quote-border: light-dark(#d1d5db, #404040);
+		--email-quote-text: light-dark(#6b7280, #a3a3a3);
+		--email-code-bg: light-dark(#f3f4f6, #262626);
+	}
+}
 html {
-	background: #ffffff;
-	color-scheme: light;
+	background: transparent;
 }
 body {
 	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 	font-size: 14px;
 	line-height: 1.6;
-	color: #1a1a1a;
-	background: #ffffff;
+	color: var(--email-text);
+	background: transparent;
 	padding: ${padding};
 	margin: 0;
 	word-wrap: break-word;
@@ -115,16 +141,16 @@ body {
 [style*="position: fixed"], [style*="position:fixed"], [style*="position: absolute"], [style*="position:absolute"] {
 	position: relative !important;
 }
-a { color: #2563eb; }
+a { color: var(--email-link); }
 img { max-width: 100%; height: auto; }
 blockquote {
-	border-left: 3px solid #d1d5db;
+	border-left: 3px solid var(--email-quote-border);
 	padding-left: 1em;
 	margin-left: 0;
-	color: #6b7280;
+	color: var(--email-quote-text);
 }
 pre {
-	background: #f3f4f6;
+	background: var(--email-code-bg);
 	padding: 12px;
 	border-radius: 6px;
 	overflow-x: auto;
