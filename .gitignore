@@ -1,6 +1,5 @@
 node_modules/
 build/
-.wrangler/
 .cloudflare/
 .react-router/
 *.tsbuildinfo
@@ -17,7 +16,6 @@ snapshot-*.txt
 opencode.jsonc
 skills-lock.json
 .DS_Store
-worker-configuration.d.ts
 
 # Generated Paraglide runtime and local inlang state
 shared/paraglide/

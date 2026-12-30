@@ -11,7 +11,7 @@ An **AI-powered Email Agent** can read your inbox, search conversations, and dra
 
 ![Agentic Inbox screenshot](./demo_app.png)
 
-Read the blog post to learn more about Cloudflare Email Service and how to use it with the Agents SDK, MCP, and from the Wrangler CLI: [Email for Agents](https://blog.cloudflare.com/email-for-agents/).
+Read [Email for Agents](https://blog.cloudflare.com/email-for-agents/) to learn how to use Cloudflare Email Service with the Agents SDK and MCP.
 
 ## How to setup
 
